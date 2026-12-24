@@ -85,6 +85,130 @@ detected FPC binary, and `exec-path'."
   :group 'upascal
   :type '(choice (const :tag "None" nil) file))
 
+(defcustom upascal-builtin-types
+  '("Boolean" "Integer" "Cardinal" "Byte" "Word" "ShortInt" "SmallInt"
+    "LongInt" "LongWord" "Int64" "QWord" "NativeInt" "NativeUInt"
+    "SizeInt" "SizeUInt" "PtrInt" "PtrUInt" "Int8" "Int16" "Int32"
+    "UInt8" "UInt16" "UInt32" "UInt64" "Single" "Double" "Extended"
+    "Currency" "Comp" "Real" "Float32" "Float64" "Char" "AnsiChar"
+    "WideChar" "UnicodeChar" "String" "AnsiString" "WideString"
+    "UnicodeString" "ShortString" "RawByteString" "UTF8String"
+    "PChar" "PAnsiChar" "PWideChar" "Pointer" "TObject" "TClass"
+    "Exception" "TArray" "TBytes" "Variant" "OleVariant" "TPoint"
+    "TRect")
+  "Built-in Pascal type names highlighted when unfontified."
+  :group 'upascal
+  :type '(repeat string))
+
+(defcustom upascal-builtin-functions
+  '("WriteLn" "Write" "ReadLn" "Read" "Inc" "Dec" "Length" "SetLength"
+    "Copy" "Delete" "Insert" "Pos" "High" "Low" "Ord" "Chr" "Succ"
+    "Pred" "Assigned" "FreeAndNil" "SizeOf" "TypeInfo" "Abs" "Sqr"
+    "Sqrt" "Sin" "Cos" "Tan" "Round" "Trunc" "Int" "Frac" "Max" "Min"
+    "Exit" "Break" "Continue" "Assert" "New" "Dispose" "FillChar"
+    "Move" "CompareStr" "CompareText" "LowerCase" "UpperCase" "Trim"
+    "Format" "IntToStr" "StrToInt" "StrToIntDef" "FloatToStr"
+    "StrToFloat" "SameText" "AnsiCompareText" "Include" "Exclude")
+  "Built-in Pascal routine names highlighted when unfontified."
+  :group 'upascal
+  :type '(repeat string))
+
+(defcustom upascal-format-identifier-policies
+  '((unit . leave)
+    (type . leave)
+    (constant . leave)
+    (enum-value . leave)
+    (variable . leave)
+    (parameter . leave)
+    (property . leave)
+    (routine . leave)
+    (other . leave))
+  "Alist mapping identifier categories to capitalization policies.
+
+Categories:
+- `unit': unit, program and library names;
+- `type': type names, type references and generic type parameters;
+- `constant': constant declarations;
+- `enum-value': enumeration values;
+- `variable': variables, fields and implicit variables such as Result;
+- `parameter': routine and property parameters;
+- `property': property names;
+- `routine': procedures, functions and methods, including calls;
+- `other': identifiers that could not be classified.
+
+Policies:
+- `leave': keep the word unchanged;
+- `lower': lowercase the whole word;
+- `upper': uppercase the whole word;
+- `capitalize': uppercase the first letter and lowercase the rest;
+- `camel-case': lowercase the first letter of a mixed-case word
+  (`DoWork' to `doWork'); all-uppercase words are lowercased completely
+  (`MYWORDS' to `mywords', `X' to `x');
+- `pascal-case': uppercase the first letter while keeping the rest.
+
+For example:
+
+  (setq upascal-format-identifier-policies
+        \\='((type . pascal-case)
+          (routine . camel-case)
+          (variable . camel-case)
+          (parameter . camel-case)
+          (property . camel-case)
+          (constant . upper)
+          (enum-value . pascal-case)))"
+  :group 'upascal
+  :type '(alist :key-type
+                (choice (const unit) (const type) (const constant)
+                        (const enum-value) (const variable)
+                        (const parameter) (const property)
+                        (const routine) (const other))
+                :value-type
+                (choice (const leave) (const lower) (const upper)
+                        (const capitalize) (const camel-case)
+                        (const pascal-case))))
+
+(defconst upascal--identifier-implicit-variables
+  '("result" "self")
+  "Lowercase names of implicit Pascal variables.")
+
+(defconst upascal--identifier-declaration-query
+  '((declType) @type
+    (genericArg) @type
+    (declVar) @variable
+    (declField) @variable
+    (exceptionHandler) @variable
+    (recInitializerField) @variable
+    (declConst) @constant
+    (declEnumValue) @enum-value
+    (declArg) @parameter
+    (declProp) @property
+    (declProc) @routine
+    (moduleName) @unit)
+  "Query capturing declaration nodes for identifier classification.")
+
+(defconst upascal--identifier-strong-query
+  '((exprCall entity: (identifier) @routine)
+    (exprCall entity: (exprDot rhs: (identifier) @routine))
+    (exprCall entity: (exprTpl entity: (identifier) @routine))
+    (exprCall entity: (inherited _ (identifier) @routine))
+    (statement (identifier) @routine)
+    (statement (exprDot rhs: (identifier) @routine))
+    (statement (exprTpl entity: (identifier) @routine))
+    (inherited _ (identifier) @routine)
+    (exprBinary operator: (kIs) rhs: (identifier) @type)
+    (exprBinary operator: (kAs) rhs: (identifier) @type)
+    (exprDot lhs: (exprTpl entity: (identifier) @type))
+    (exprTpl args: (identifier) @type))
+  "Query capturing identifiers with unambiguous syntactic categories.")
+
+(defconst upascal--identifier-weak-query
+  '((assignment lhs: (identifier) @variable)
+    (with entity: (identifier) @variable)
+    (exprSubscript entity: (identifier) @variable)
+    (declProp (kRead) getter: (identifier) @routine)
+    (declProp (kWrite) setter: (identifier) @routine))
+  "Query capturing identifiers with fallback syntactic categories.")
+
 (defconst upascal--delimited-nodes
   '("declArgs" "declPropArgs" "exprArgs" "exprBrackets" "declEnum"
     "typerefArgs" "genericArgs" "arrInitializer" "recInitializer")
@@ -644,12 +768,275 @@ LINE-BEG is the beginning of that line."
         (set-marker (nth 1 entry) nil)
         (set-marker (nth 2 entry) nil)))))
 
+;;; Identifier capitalization
+
+(defvar upascal--identifier-query nil
+  "Cached query matching every identifier node.")
+
+(defun upascal--get-identifier-query ()
+  "Return the compiled query matching every identifier node."
+  (unless upascal--identifier-query
+    (setq upascal--identifier-query
+          (treesit-query-compile 'pascal '((identifier) @id))))
+  upascal--identifier-query)
+
+(defun upascal--first-letter-index (word)
+  "Return the index of the first ASCII letter in WORD, or nil."
+  (let ((index 0)
+        (length (length word))
+        (found nil))
+    (while (and (< index length) (not found))
+      (let ((char (aref word index)))
+        (when (or (and (>= char ?a) (<= char ?z))
+                  (and (>= char ?A) (<= char ?Z)))
+          (setq found index)))
+      (setq index (1+ index)))
+    found))
+
+(defun upascal--mixed-case-word-p (word)
+  "Return non-nil when WORD contains both lowercase and uppercase letters."
+  (let (lower upper)
+    (dotimes (index (length word))
+      (let ((char (aref word index)))
+        (cond
+         ((and (>= char ?a) (<= char ?z)) (setq lower t))
+         ((and (>= char ?A) (<= char ?Z)) (setq upper t)))))
+    (and lower upper)))
+
+(defun upascal--all-upper-word-p (word)
+  "Return non-nil when WORD has at least one letter and no lowercase letters."
+  (let (upper lower)
+    (dotimes (index (length word))
+      (let ((char (aref word index)))
+        (cond
+         ((and (>= char ?a) (<= char ?z)) (setq lower t))
+         ((and (>= char ?A) (<= char ?Z)) (setq upper t)))))
+    (and upper (not lower))))
+
+(defun upascal--replace-letter-case (word index upper)
+  "Replace the letter at INDEX in WORD with its upper or lower form."
+  (concat (substring word 0 index)
+          (funcall (if upper #'upcase #'downcase)
+                   (substring word index (1+ index)))
+          (substring word (1+ index))))
+
+(defun upascal--apply-identifier-policy (word policy)
+  "Apply capitalization POLICY to identifier WORD."
+  (pcase policy
+    ('leave word)
+    ('lower (downcase word))
+    ('upper (upcase word))
+    ('capitalize
+     (let ((index (upascal--first-letter-index word)))
+       (if index
+           (concat (substring word 0 index)
+                   (upcase (substring word index (1+ index)))
+                   (downcase (substring word (1+ index))))
+         word)))
+    ('camel-case
+     (cond
+      ((upascal--all-upper-word-p word)
+       (downcase word))
+      ((upascal--mixed-case-word-p word)
+       (let ((index (upascal--first-letter-index word)))
+         (if (and index
+                  (let ((char (aref word index)))
+                    (and (>= char ?A) (<= char ?Z))))
+             (upascal--replace-letter-case word index nil)
+           word)))
+      (t word)))
+    ('pascal-case
+     (let ((index (upascal--first-letter-index word)))
+       (if (and index
+                (let ((char (aref word index)))
+                  (and (>= char ?a) (<= char ?z))))
+           (upascal--replace-letter-case word index t)
+         word)))
+    (_ word)))
+
+(defun upascal--identifier-policy-for (category)
+  "Return the configured policy for identifier CATEGORY."
+  (or (cdr (assq category upascal-format-identifier-policies))
+      (cdr (assq 'other upascal-format-identifier-policies))
+      'leave))
+
+(defun upascal--identifier-policies-active-p ()
+  "Return non-nil when at least one identifier policy is not `leave'."
+  (cl-some (lambda (entry)
+             (not (eq (cdr entry) 'leave)))
+           upascal-format-identifier-policies))
+
+(defun upascal--field-children (node field)
+  "Return all direct children of NODE that have FIELD."
+  (let (result)
+    (dotimes (index (treesit-node-child-count node))
+      (when (equal (treesit-node-field-name-for-child node index) field)
+        (push (treesit-node-child node index) result)))
+    (nreverse result)))
+
+(defun upascal--identifier-nodes-in (node)
+  "Return all identifier descendants of NODE, including NODE itself."
+  (cond
+   ((equal (treesit-node-type node) "identifier") (list node))
+   ((> (treesit-node-child-count node) 0)
+    (cl-mapcan #'upascal--identifier-nodes-in
+               (treesit-node-children node)))
+   (t nil)))
+
+(defun upascal--proc-name-identifiers (node category)
+  "Return (IDENTIFIER . CATEGORY) entries for procedure name NODE.
+CATEGORY applies to the routine name itself; qualifier parts of a
+dotted name are returned as types."
+  (pcase (treesit-node-type node)
+    ("identifier" (list (cons node category)))
+    ("genericTpl"
+     (let ((entity (treesit-node-child-by-field-name node "entity")))
+       (when entity
+         (upascal--proc-name-identifiers entity category))))
+    ("genericDot"
+     (let ((lhs (treesit-node-child-by-field-name node "lhs"))
+           (rhs (treesit-node-child-by-field-name node "rhs")))
+       (append (when lhs (upascal--proc-name-identifiers lhs 'type))
+               (when rhs (upascal--proc-name-identifiers rhs category)))))
+    (_ (mapcar (lambda (identifier) (cons identifier category))
+               (upascal--identifier-nodes-in node)))))
+
+(defun upascal--declaration-entries (node capture)
+  "Return (IDENTIFIER . CATEGORY) entries for declaration NODE.
+CAPTURE is the category symbol from the declaration query."
+  (pcase capture
+    ('routine
+     (cl-mapcan (lambda (name)
+                  (upascal--proc-name-identifiers name 'routine))
+                (upascal--field-children node "name")))
+    ('unit
+     (mapcar (lambda (identifier) (cons identifier 'unit))
+             (upascal--identifier-nodes-in node)))
+    ((or 'type 'variable 'constant 'enum-value 'parameter 'property)
+     (let ((field (if (equal (treesit-node-type node) "exceptionHandler")
+                      "variable"
+                    "name")))
+       (cl-mapcan (lambda (name)
+                    (mapcar (lambda (identifier) (cons identifier capture))
+                            (upascal--identifier-nodes-in name)))
+                  (upascal--field-children node field))))))
+
+(defun upascal--in-type-reference-p (node)
+  "Return non-nil when NODE is inside a type reference."
+  (let ((current (treesit-node-parent node))
+        (found nil))
+    (while (and current (not found))
+      (when (member (treesit-node-type current)
+                    '("typeref" "typerefDot" "typerefTpl" "typerefPtr"
+                      "typerefArgs"))
+        (setq found t))
+      (setq current (treesit-node-parent current)))
+    found))
+
+(defun upascal--identifier-maps (root)
+  "Build identifier classification maps from tree-sitter ROOT.
+Return a list of DECL-MAP, SYMBOLS, STRONG, WEAK, TYPES and FUNCTIONS."
+  (let ((decl-map (make-hash-table :test 'eql))
+        (symbols (make-hash-table :test 'equal))
+        (strong (make-hash-table :test 'eql))
+        (weak (make-hash-table :test 'eql))
+        (types (make-hash-table :test 'equal))
+        (functions (make-hash-table :test 'equal)))
+    (dolist (name upascal-builtin-types)
+      (puthash (downcase name) t types))
+    (dolist (name upascal-builtin-functions)
+      (puthash (downcase name) t functions))
+    (cl-flet ((record-declaration (node category)
+                (puthash (treesit-node-start node) category decl-map)
+                (let* ((word (downcase (treesit-node-text node t)))
+                       (current (gethash word symbols 'missing)))
+                  (cond
+                   ((eq current 'missing)
+                    (puthash word category symbols))
+                   ((not (eq current category))
+                    (puthash word 'ambiguous symbols))))))
+      (dolist (capture (treesit-query-capture
+                        root upascal--identifier-declaration-query))
+        (pcase-let ((`(,kind . ,node) capture))
+          (dolist (entry (upascal--declaration-entries node kind))
+            (record-declaration (car entry) (cdr entry)))))
+      (dolist (capture (treesit-query-capture
+                        root upascal--identifier-strong-query))
+        (puthash (treesit-node-start (cdr capture)) (car capture) strong))
+      (dolist (capture (treesit-query-capture
+                        root upascal--identifier-weak-query))
+        (puthash (treesit-node-start (cdr capture)) (car capture) weak)))
+    (list decl-map symbols strong weak types functions)))
+
+(defun upascal--identifier-category (node maps)
+  "Return the category symbol for identifier NODE using MAPS."
+  (let* ((decl-map (nth 0 maps))
+         (symbols (nth 1 maps))
+         (strong (nth 2 maps))
+         (weak (nth 3 maps))
+         (types (nth 4 maps))
+         (functions (nth 5 maps))
+         (start (treesit-node-start node))
+         (word (downcase (treesit-node-text node t))))
+    (or (gethash start decl-map)
+        (and (upascal--in-type-reference-p node) 'type)
+        (gethash start strong)
+        (let ((category (gethash word symbols 'missing)))
+          (and (not (memq category '(missing ambiguous))) category))
+        (gethash start weak)
+        (cond
+         ((member word upascal--identifier-implicit-variables) 'variable)
+         ((gethash word types) 'type)
+         ((gethash word functions) 'routine)
+         (t nil))
+        'other)))
+
+(defun upascal--apply-identifier-case (beg end)
+  "Apply `upascal-format-identifier-policies' between BEG and END."
+  (when (upascal--identifier-policies-active-p)
+    (let* ((root (upascal--parser-root))
+           (maps (upascal--identifier-maps root))
+           (query (upascal--get-identifier-query))
+           (nodes (mapcar #'cdr
+                          (treesit-query-capture root query beg end)))
+           (changes nil))
+      (dolist (node nodes)
+        (let ((start (treesit-node-start node))
+              (finish (treesit-node-end node)))
+          (when (and (>= start beg) (<= finish end))
+            (let* ((category (upascal--identifier-category node maps))
+                   (policy (upascal--identifier-policy-for category)))
+              (unless (eq policy 'leave)
+                (let* ((word (buffer-substring-no-properties start finish))
+                       (new (upascal--apply-identifier-policy word policy)))
+                  (when (and (/= start finish) (not (string= word new)))
+                    (push (list start finish new) changes))))))))
+      (dolist (change (sort changes (lambda (a b) (> (car a) (car b)))))
+        (goto-char (nth 0 change))
+        (delete-region (nth 0 change) (nth 1 change))
+        (insert (nth 2 change))))))
+
+;;;###autoload
+(defun upascal-format-identifiers-region (beg end)
+  "Apply identifier capitalization policies between BEG and END."
+  (interactive "r")
+  (upascal--apply-identifier-case beg end))
+
+;;;###autoload
+(defun upascal-format-identifiers-buffer ()
+  "Apply identifier capitalization policies to the whole buffer."
+  (interactive)
+  (upascal--apply-identifier-case (point-min) (point-max)))
+
 (defun upascal--format-builtin (beg end)
   "Format BEG to END with the built-in formatter."
   (upascal-indent-region beg end)
   (when upascal-format-trim-trailing-whitespace
     (delete-trailing-whitespace beg end))
   (upascal--apply-keyword-case (marker-position beg) (marker-position end))
+  (when (upascal--identifier-policies-active-p)
+    (upascal--apply-identifier-case (marker-position beg)
+                                    (marker-position end)))
   (when upascal-format-align-comments
     (upascal--align-comments (marker-position beg) (marker-position end))))
 

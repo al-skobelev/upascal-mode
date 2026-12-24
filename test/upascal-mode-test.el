@@ -47,6 +47,16 @@
   (let ((root (treesit-parser-root-node (treesit-parser-create 'pascal))))
     (length (treesit-query-capture root '((ERROR) @e)))))
 
+(ert-deftest upascal-mode-unload-and-reload ()
+  (require 'upascal-mode)
+  (should (featurep 'upascal-mode))
+  (upascal-unload)
+  (should-not (featurep 'upascal-mode))
+  (should-not (featurep 'upascal-format))
+  (require 'upascal-mode)
+  (should (featurep 'upascal-mode))
+  (should (fboundp 'upascal-format-identifiers-buffer)))
+
 (ert-deftest upascal-mode-menu ()
   (should (keymapp upascal-mode-menu))
   (should (keymapp (lookup-key upascal-mode-map [menu-bar pascal])))
@@ -168,6 +178,80 @@
       (search-forward "// two")
       (goto-char (match-beginning 0))
       (should (= (current-column) 18)))))
+
+(ert-deftest upascal-mode-identifier-policies ()
+  (skip-unless (treesit-language-available-p 'pascal))
+  (with-temp-buffer
+    (insert "program demo;\n"
+            "type\n"
+            "  TColor = (clRed, clGreen);\n"
+            "  tMyRecord = record\n"
+            "    FValue: Integer;\n"
+            "  end;\n"
+            "  TMyClass = class\n"
+            "  private\n"
+            "    fData: Integer;\n"
+            "  public\n"
+            "    property myProperty: Integer read fData write fData;\n"
+            "  end;\n"
+            "const\n"
+            "  maxCount = 10;\n"
+            "var\n"
+            "  GlobalValue: Integer;\n"
+            "function GetValue(AValue: Integer): Integer;\n"
+            "begin\n"
+            "  Result := AValue + GlobalValue;\n"
+            "  WriteLn(Result);\n"
+            "end;\n"
+            "begin\n"
+            "end.\n")
+    (let ((indent-tabs-mode nil))
+      (upascal-mode)
+      (let ((upascal-format-identifier-policies
+             '((unit . pascal-case)
+               (type . pascal-case)
+               (constant . upper)
+               (enum-value . pascal-case)
+               (variable . camel-case)
+               (parameter . camel-case)
+               (property . pascal-case)
+               (routine . camel-case)
+               (other . leave)))
+            (upascal-format-keyword-case 'leave))
+        (upascal-format-buffer))
+      (let ((text (buffer-string)))
+        (should (string-match-p "^program Demo;" text))
+        (should (string-match-p "^  TColor = (ClRed, ClGreen);$" text))
+        (should (string-match-p "^  TMyRecord = record$" text))
+        (should (string-match-p "^    fValue: Integer;$" text))
+        (should (string-match-p "^    property MyProperty: Integer read fData write fData;$" text))
+        (should (string-match-p "^  MAXCOUNT = 10;$" text))
+        (should (string-match-p "^  globalValue: Integer;$" text))
+        (should (string-match-p "^function getValue(aValue: Integer): Integer;$" text))
+        (should (string-match-p "^  result := aValue \\+ globalValue;$" text))
+        (should (string-match-p "^  writeLn(result);$" text))))))
+
+(ert-deftest upascal-mode-identifier-policy-functions ()
+  (should (equal (upascal--apply-identifier-policy "myWord" 'leave) "myWord"))
+  (should (equal (upascal--apply-identifier-policy "myWord" 'lower) "myword"))
+  (should (equal (upascal--apply-identifier-policy "myWord" 'upper) "MYWORD"))
+  (should (equal (upascal--apply-identifier-policy "myWord" 'capitalize)
+                 "Myword"))
+  (should (equal (upascal--apply-identifier-policy "MyWord" 'camel-case)
+                 "myWord"))
+  (should (equal (upascal--apply-identifier-policy "X" 'camel-case) "x"))
+  (should (equal (upascal--apply-identifier-policy "I1" 'camel-case) "i1"))
+  (should (equal (upascal--apply-identifier-policy "&X" 'camel-case) "&x"))
+  (should (equal (upascal--apply-identifier-policy "myWord" 'pascal-case)
+                 "MyWord"))
+  (should (equal (upascal--apply-identifier-policy "MYWORDS" 'camel-case)
+                 "mywords"))
+  (should (equal (upascal--apply-identifier-policy "MAX_COUNT" 'camel-case)
+                 "max_count"))
+  (should (equal (upascal--apply-identifier-policy "URL" 'camel-case)
+                 "url"))
+  (should (equal (upascal--apply-identifier-policy "MYWORDS" 'pascal-case)
+                 "MYWORDS")))
 
 (ert-deftest upascal-mode-syntax-properties ()
   (skip-unless (treesit-language-available-p 'pascal))

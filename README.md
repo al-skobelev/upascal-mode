@@ -6,8 +6,8 @@ Delphi.
 Features:
 
 - tree-sitter based font locking, Imenu, defun navigation and outline mode;
-- configurable indentation and formatting, including the external `ptop`
-  formatter;
+- configurable indentation and formatting, including identifier
+  capitalization policies and the external `ptop` formatter;
 - building with FPC, `lazbuild` or `dcc32`, with compiler error navigation
   in a Compilation buffer;
 - running the compiled program in a `comint` buffer;
@@ -89,6 +89,19 @@ The grammar can also be installed manually:
              '(pascal "https://github.com/Isopod/tree-sitter-pascal" "master"))
 (treesit-install-language-grammar 'pascal)
 ```
+
+After editing or updating the package files in place, unload the currently
+loaded modules so the next `require` reads the new files:
+
+```elisp
+M-x upascal-unload
+;; or reload immediately:
+M-x upascal-reload
+```
+
+`upascal-unload` removes all `upascal-*` features; the next
+`M-x upascal-mode` or `(require 'upascal-mode)` loads the updated files.
+`upascal-reload` unloads and requires the package in one step.
 
 ## Commands and key bindings
 
@@ -210,6 +223,43 @@ Built-in formatting:
 `upascal-format-align-comments` aligns trailing `//` comments; a number
 sets the minimum column.
 
+### Identifier capitalization
+
+`upascal-format-identifier-policies` maps identifier categories to case
+policies. The built-in formatter classifies identifiers by their
+declarations, type references, call sites and surrounding syntax:
+
+```elisp
+(setq upascal-format-identifier-policies
+      '((unit . pascal-case)        ; unit, program and library names
+        (type . pascal-case)        ; types and type references
+        (constant . upper)          ; constants
+        (enum-value . pascal-case)  ; enumeration values
+        (variable . camel-case)     ; variables and fields
+        (parameter . camel-case)    ; routine and property parameters
+        (property . camel-case)     ; property names
+        (routine . camel-case)      ; procedures, functions and methods
+        (other . leave)))           ; unclassified identifiers
+```
+
+Available policies:
+
+- `leave` — keep the identifier as written;
+- `lower` — lowercase the whole word;
+- `upper` — uppercase the whole word;
+- `capitalize` — uppercase the first letter and lowercase the rest;
+- `camel-case` — lowercase the first letter of a mixed-case word
+  (`DoWork` → `doWork`); all-uppercase words are lowercased completely
+  (`MYWORDS` → `mywords`, `X` → `x`);
+- `pascal-case` — uppercase the first letter while keeping the rest
+  (`myType` → `MyType`).
+
+Default policies are all `leave`. The identifier pass runs as part of
+`upascal-format-buffer` and `upascal-format-region` when the backend is
+`builtin`. It can also be applied alone with
+`upascal-format-identifiers-buffer` or `upascal-format-identifiers-region`
+(also available from the `Pascal` menu as **Format Identifiers**).
+
 External formatting with Free Pascal `ptop`:
 
 ```elisp
@@ -294,7 +344,7 @@ available).
 The mode targets `Isopod/tree-sitter-pascal` version 0.10.3 or newer
 (commit `576a5c2` from 14 December 2026). That version parses `sealed`,
 `safecall`, a bare `raise;`, property re-publication without a type, and
-`$` in identifiers; all 16 mode tests pass against it.
+`$` in identifiers; all 20 mode tests pass against it.
 
 If Emacs reports a mismatch between the grammar and the highlighting
 rules, update the grammar with `M-x upascal-install-grammar`, or remove the

@@ -40,34 +40,6 @@
                '(pascal "https://github.com/Isopod/tree-sitter-pascal"
                  "master")))
 
-(defcustom upascal-builtin-types
-  '("Boolean" "Integer" "Cardinal" "Byte" "Word" "ShortInt" "SmallInt"
-    "LongInt" "LongWord" "Int64" "QWord" "NativeInt" "NativeUInt"
-    "SizeInt" "SizeUInt" "PtrInt" "PtrUInt" "Int8" "Int16" "Int32"
-    "UInt8" "UInt16" "UInt32" "UInt64" "Single" "Double" "Extended"
-    "Currency" "Comp" "Real" "Float32" "Float64" "Char" "AnsiChar"
-    "WideChar" "UnicodeChar" "String" "AnsiString" "WideString"
-    "UnicodeString" "ShortString" "RawByteString" "UTF8String"
-    "PChar" "PAnsiChar" "PWideChar" "Pointer" "TObject" "TClass"
-    "Exception" "TArray" "TBytes" "Variant" "OleVariant" "TPoint"
-    "TRect")
-  "Built-in Pascal type names highlighted when unfontified."
-  :group 'upascal
-  :type '(repeat string))
-
-(defcustom upascal-builtin-functions
-  '("WriteLn" "Write" "ReadLn" "Read" "Inc" "Dec" "Length" "SetLength"
-    "Copy" "Delete" "Insert" "Pos" "High" "Low" "Ord" "Chr" "Succ"
-    "Pred" "Assigned" "FreeAndNil" "SizeOf" "TypeInfo" "Abs" "Sqr"
-    "Sqrt" "Sin" "Cos" "Tan" "Round" "Trunc" "Int" "Frac" "Max" "Min"
-    "Exit" "Break" "Continue" "Assert" "New" "Dispose" "FillChar"
-    "Move" "CompareStr" "CompareText" "LowerCase" "UpperCase" "Trim"
-    "Format" "IntToStr" "StrToInt" "StrToIntDef" "FloatToStr"
-    "StrToFloat" "SameText" "AnsiCompareText" "Include" "Exclude")
-  "Built-in Pascal routine names highlighted when unfontified."
-  :group 'upascal
-  :type '(repeat string))
-
 (defcustom upascal-enable-flymake t
   "When non-nil, enable Flymake syntax checking in `upascal-mode'."
   :group 'upascal
@@ -392,6 +364,7 @@ START and END delimit the region to propertize."
     "--"
     ["Format Buffer" upascal-format-buffer t]
     ["Format Region" upascal-format-region :active mark-active]
+    ["Format Identifiers" upascal-format-identifiers-buffer t]
     ["Indent Buffer" upascal-indent-buffer t]
     "--"
     ["Start Eglot" upascal-eglot-ensure
@@ -499,6 +472,30 @@ provided by `upascal-compile', `upascal-check' and `upascal-debug'.
     (setq-local font-lock-defaults '(upascal--fallback-keywords)))
   (upascal--setup-flymake-and-eglot)
   (run-hooks 'upascal-mode-hook))
+
+;;; Reloading after package updates
+
+(defconst upascal--features
+  '(upascal-mode upascal-eglot upascal-debug upascal-check
+    upascal-compile upascal-format upascal-keywords upascal-util)
+  "Features unloaded by `upascal-unload'.")
+
+(defun upascal-unload ()
+  "Unload all upascal-mode modules.
+This makes the next `require' load the current files from `load-path',
+which is useful after editing or updating the package in place."
+  (interactive)
+  (dolist (feature upascal--features)
+    (when (featurep feature)
+      (unload-feature feature t)))
+  (message "upascal-mode unloaded; run M-x upascal-mode or require it again"))
+
+(defun upascal-reload ()
+  "Unload and load upascal-mode again from the current files."
+  (interactive)
+  (upascal-unload)
+  (require 'upascal-mode)
+  (message "upascal-mode reloaded"))
 
 (provide 'upascal-mode)
 
