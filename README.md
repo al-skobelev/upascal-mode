@@ -7,7 +7,8 @@ Features:
 
 - tree-sitter based font locking, Imenu, defun navigation and outline mode;
 - configurable indentation and formatting, including identifier
-  capitalization policies and the external `ptop` formatter;
+  capitalization, operator and call spacing policies, and the external
+  `ptop` formatter;
 - building with FPC, `lazbuild` or `dcc32`, with compiler error navigation
   in a Compilation buffer;
 - running the compiled program in a `comint` buffer;
@@ -116,7 +117,9 @@ M-x upascal-reload
 
 Also available: `upascal-compile-file`, `upascal-compile-project`,
 `upascal-indent-line`, `upascal-indent-region`, `upascal-indent-buffer`,
-`upascal-format-region`, `upascal-ptop-format-buffer`,
+`upascal-format-region`, `upascal-format-identifiers-buffer`,
+`upascal-format-identifiers-region`, `upascal-format-spacing-buffer`,
+`upascal-format-spacing-region`, `upascal-ptop-format-buffer`,
 `upascal-ptop-format-region` and `upascal-clean-check-cache`.
 
 ## Tool paths
@@ -213,7 +216,7 @@ Built-in formatting:
 
 ```elisp
 (setq upascal-format-backend 'builtin) ; or 'ptop
-(setq upascal-format-keyword-case 'leave) ; leave, lower, upper or capitalize
+(setq upascal-format-keyword-case nil) ; nil, lower, upper or capitalize
 (setq upascal-format-trim-trailing-whitespace t)
 (setq upascal-format-align-comments nil)  ; t, a number or nil
 ```
@@ -234,17 +237,17 @@ declarations, type references, call sites and surrounding syntax:
       '((unit . pascal-case)        ; unit, program and library names
         (type . pascal-case)        ; types and type references
         (constant . upper)          ; constants
-        (enum-value . pascal-case)  ; enumeration values
+        (enum-value . camel-case)  ; enumeration values
         (variable . camel-case)     ; variables and fields
         (parameter . camel-case)    ; routine and property parameters
         (property . camel-case)     ; property names
         (routine . camel-case)      ; procedures, functions and methods
-        (other . leave)))           ; unclassified identifiers
+        (other . nil)))           ; unclassified identifiers
 ```
 
 Available policies:
 
-- `leave` — keep the identifier as written;
+- `nil` — keep the identifier as written;
 - `lower` — lowercase the whole word;
 - `upper` — uppercase the whole word;
 - `capitalize` — uppercase the first letter and lowercase the rest;
@@ -254,11 +257,44 @@ Available policies:
 - `pascal-case` — uppercase the first letter while keeping the rest
   (`myType` → `MyType`).
 
-Default policies are all `leave`. The identifier pass runs as part of
+By default all policies are `nil` (leave unchanged) except `enum-value`,
+which defaults to `camel-case`. The identifier pass runs as part of
 `upascal-format-buffer` and `upascal-format-region` when the backend is
 `builtin`. It can also be applied alone with
 `upascal-format-identifiers-buffer` or `upascal-format-identifiers-region`
 (also available from the `Pascal` menu as **Format Identifiers**).
+
+### Spacing
+
+Two options control whitespace normalization in the built-in formatter:
+
+```elisp
+(setq upascal-format-space-around-operators 'keep)
+(setq upascal-format-space-before-routine-args 'keep)
+```
+
+`keep` enforces spaces, `remove` removes them, and `nil` leaves the
+spacing unchanged.
+
+- `upascal-format-space-around-operators` applies to binary operators
+  `:=`, `+=`, `-=`, `*=`, `/=`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `+`,
+  `-`, `*`, `/`, `and`, `or`, `xor`, `div`, `mod`, `shl`, `shr`, `in`,
+  `is`, `as`.  `keep` puts one space on each side; `remove` removes
+  spaces around symbolic operators on the same line.  Word operators
+  always keep one separating space.  Unary `-X`, pointers and
+  dereferences (`@X`, `P^`), member access `.` and generic brackets
+  `<...>` are left unchanged; the unary `not` keyword gets a space after
+  it.
+- `upascal-format-space-before-routine-args` applies after routine names
+  in declarations and calls: `keep` puts one space before a non-empty
+  argument list (`Foo (A, B)`, `procedure Bar (X: Integer)`); `remove`
+  removes whitespace before the opening parenthesis (`Foo(A, B)`).
+  Empty lists are normalized to `Foo()` when either policy is active.
+
+The spacing pass runs as part of `upascal-format-buffer` and
+`upascal-format-region` when the backend is `builtin`.  It can also be
+applied separately with `upascal-format-spacing-buffer` or
+`upascal-format-spacing-region` (menu item **Format Spacing**).
 
 External formatting with Free Pascal `ptop`:
 
@@ -344,7 +380,7 @@ available).
 The mode targets `Isopod/tree-sitter-pascal` version 0.10.3 or newer
 (commit `576a5c2` from 14 December 2026). That version parses `sealed`,
 `safecall`, a bare `raise;`, property re-publication without a type, and
-`$` in identifiers; all 20 mode tests pass against it.
+`$` in identifiers; all 23 mode tests pass against it.
 
 If Emacs reports a mismatch between the grammar and the highlighting
 rules, update the grammar with `M-x upascal-install-grammar`, or remove the

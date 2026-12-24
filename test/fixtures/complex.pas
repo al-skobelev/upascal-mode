@@ -8,112 +8,112 @@ unit Complex;
 interface
 
 uses
-  SysUtils, Classes;
+    SysUtils, Classes;
 
 type
-  TColor = (clRed, clGreen, clBlue);
+    TColor = (clRed, clGreen, clBlue);
 
-  TPoint = record
-    X, Y: Integer;
-  end;
+    TPoint = record
+        x, y: Integer;
+    end;
 
-  TMyClass = class(TObject)
-  private
-    FItems: array of Integer;
-    FName: string;
-  strict protected
-    procedure DoWork(const AValue: Integer;
-                     const BValue: string);
-  public
-    class var
-      Count: Integer;
-    property Items[Index: Integer]: Integer read GetItem write SetItem; default;
-    property Name: string read FName write FName;
-    constructor Create;
-    destructor Destroy; override;
-    function Sum(const Values: array of Integer): Int64; overload;
-  end;
+    TMyClass = class(TObject)
+    private
+        fItems: array of Integer;
+        fName: string;
+    strict protected
+        procedure doWork (const aValue: Integer;
+                          const bValue: string);
+    public
+        class var
+            count: Integer;
+        property items [index: Integer]: Integer read getItem write setItem; default;
+        property name: string read fName write fName;
+        constructor create;
+        destructor destroy; override;
+        function sum (const values: array of Integer): Int64; overload;
+    end;
 
-function MakePoint(AX, AY: Integer): TPoint;
+function makePoint (ax, ay: Integer): TPoint;
 
 implementation
 
-constructor TMyClass.Create;
+constructor TMyClass.create;
 begin
-  inherited Create;
-  FName := 'it''s';
+    inherited create;
+    fName := 'it''s';
 end;
 
-destructor TMyClass.Destroy;
+destructor TMyClass.destroy;
 begin
-  inherited;
+    inherited;
 end;
 
-procedure TMyClass.DoWork(const AValue: Integer;
-                          const BValue: string);
+procedure TMyClass.doWork (const aValue: Integer;
+                           const bValue: string);
 var
-  I: Integer;
-  S: string;
+    i: Integer;
+    s: string;
 begin
-  S := 'abc' +
-       BValue;
-  for I := Low(FItems) to High(FItems) do
-  begin
-    if (I mod 2 = 0) and
-       (AValue > 0) then
+    s := 'abc' +
+         bValue;
+    for i := low (fItems) to high (fItems) do
     begin
-      WriteLn(I);
-    end
-    else if I = 3 then
-      WriteLn('three')
-    else
-      WriteLn('other');
-  end;
-  case AValue of
-    0, 1:
-      WriteLn('small');
-    2:
-      begin
-        WriteLn('two');
-      end;
-  else
-    WriteLn('large');
-  end;
-  try
-    if AValue < 0 then
-      raise Exception.Create('negative');
-  except
-    on E: Exception do
-    begin
-      WriteLn(E.Message);
+        if (i mod 2 = 0) and
+           (aValue > 0) then
+        begin
+            writeLn (i);
+        end
+        else if i = 3 then
+            writeLn ('three')
+        else
+            writeLn ('other');
     end;
-  end;
-  repeat
-    Dec(I);
-  until I <= 0;
-  with FItems do
-  begin
-    WriteLn(Length(FItems));
-  end;
+    case aValue of
+        0, 1:
+            writeLn ('small');
+        2:
+            begin
+                writeLn ('two');
+            end;
+    else
+        writeLn ('large');
+    end;
+    try
+        if aValue < 0 then
+            raise Exception.create ('negative');
+    except
+        on e: Exception do
+        begin
+            writeLn (e.Message);
+        end;
+    end;
+    repeat
+        dec (i);
+    until i <= 0;
+    with fItems do
+    begin
+        writeLn (length (fItems));
+    end;
 end;
 
-function TMyClass.Sum(const Values: array of Integer): Int64;
+function TMyClass.sum (const values: array of Integer): Int64;
 var
-  I: Integer;
+    i: Integer;
 begin
-  Result := 0;
-  for I := 0 to High(Values) do
-    Result := Result + Values[I];
+    result := 0;
+    for i := 0 to high (values) do
+        result := result + values[i];
 end;
 
-function MakePoint(AX, AY: Integer): TPoint;
+function makePoint (ax, ay: Integer): TPoint;
 begin
-  Result.X := AX;
-  Result.Y := AY;
+    result.x := ax;
+    result.y := ay;
 end;
 
 initialization
-  TMyClass.Count := 0;
+    TMyClass.count := 0;
 finalization
-  WriteLn('bye');
+    writeLn ('bye');
 end.

@@ -122,14 +122,17 @@
 
 (ert-deftest upascal-mode-indentation-round-trip ()
   (skip-unless (treesit-language-available-p 'pascal))
-  (dolist (fixture '("complex.pas" "program.pas"))
-    (upascal-test--with-fixture
-     fixture
-     (lambda ()
-       (let ((expected (buffer-string)))
-         (upascal-test--strip-indentation)
-         (upascal-indent-buffer)
-         (should (string= (buffer-string) expected)))))))
+  (dolist (entry '(("complex.pas" . 4) ("program.pas" . 2)))
+    (let ((fixture (car entry))
+          (offset (cdr entry)))
+      (upascal-test--with-fixture
+       fixture
+       (lambda ()
+         (let ((expected (buffer-string))
+               (upascal-indent-offset offset))
+           (upascal-test--strip-indentation)
+           (upascal-indent-buffer)
+           (should (string= (buffer-string) expected))))))))
 
 (ert-deftest upascal-mode-indentation-offset-is-configurable ()
   (skip-unless (treesit-language-available-p 'pascal))
@@ -168,7 +171,7 @@
     (let ((indent-tabs-mode nil))
       (upascal-mode)
       (let ((upascal-format-align-comments t)
-            (upascal-format-keyword-case 'leave))
+            (upascal-format-keyword-case nil))
         (upascal-format-buffer))
       (goto-char (point-min))
       (search-forward "// one")
@@ -179,12 +182,55 @@
       (goto-char (match-beginning 0))
       (should (= (current-column) 18)))))
 
+(ert-deftest upascal-mode-format-spacing-remove-policies ()
+  (skip-unless (treesit-language-available-p 'pascal))
+  (with-temp-buffer
+    (insert "program t;\n"
+            "procedure Foo (A: Integer);\n"
+            "begin\n"
+            "  Foo (1);\n"
+            "  Foo ();\n"
+            "  Foo();\n"
+            "  X := A + B;\n"
+            "  if A > 0 and B < 1 then\n"
+            "    X := X - 1;\n"
+            "end.\n")
+    (let ((indent-tabs-mode nil))
+      (upascal-mode)
+      (let ((upascal-format-space-before-routine-args 'remove)
+            (upascal-format-space-around-operators 'remove))
+        (upascal-format-spacing-buffer))
+      (let ((text (buffer-string)))
+        (should (string-match-p "^procedure Foo(A: Integer);$" text))
+        (should (string-match-p "^  Foo(1);$" text))
+        (should (string-match-p "^  Foo();$" text))
+        (should (string-match-p "^  X:=A\\+B;$" text))
+        (should (string-match-p "^  if A>0 and B<1 then$" text))
+        (should (string-match-p "^    X:=X-1;$" text))))))
+
+(ert-deftest upascal-mode-format-spacing-nil-leaves-unchanged ()
+  (skip-unless (treesit-language-available-p 'pascal))
+  (with-temp-buffer
+    (let ((original (concat "program t;\n"
+                            "procedure Foo (A: Integer);\n"
+                            "begin\n"
+                            "  X := A + 1;\n"
+                            "  Foo (1);\n"
+                            "end.\n"))
+          (indent-tabs-mode nil))
+      (insert original)
+      (upascal-mode)
+      (let ((upascal-format-space-before-routine-args nil)
+            (upascal-format-space-around-operators nil))
+        (upascal-format-spacing-buffer))
+      (should (string= (buffer-string) original)))))
+
 (ert-deftest upascal-mode-identifier-policies ()
   (skip-unless (treesit-language-available-p 'pascal))
   (with-temp-buffer
     (insert "program demo;\n"
             "type\n"
-            "  TColor = (clRed, clGreen);\n"
+            "  TColor = (ClRed, ClGreen);\n"
             "  tMyRecord = record\n"
             "    FValue: Integer;\n"
             "  end;\n"
@@ -211,28 +257,65 @@
              '((unit . pascal-case)
                (type . pascal-case)
                (constant . upper)
-               (enum-value . pascal-case)
+               (enum-value . camel-case)
                (variable . camel-case)
                (parameter . camel-case)
                (property . pascal-case)
                (routine . camel-case)
-               (other . leave)))
-            (upascal-format-keyword-case 'leave))
+               (other . nil)))
+            (upascal-format-keyword-case nil))
         (upascal-format-buffer))
       (let ((text (buffer-string)))
         (should (string-match-p "^program Demo;" text))
-        (should (string-match-p "^  TColor = (ClRed, ClGreen);$" text))
+        (should (string-match-p "^  TColor = (clRed, clGreen);$" text))
         (should (string-match-p "^  TMyRecord = record$" text))
         (should (string-match-p "^    fValue: Integer;$" text))
         (should (string-match-p "^    property MyProperty: Integer read fData write fData;$" text))
         (should (string-match-p "^  MAXCOUNT = 10;$" text))
         (should (string-match-p "^  globalValue: Integer;$" text))
-        (should (string-match-p "^function getValue(aValue: Integer): Integer;$" text))
+        (should (string-match-p "^function getValue (aValue: Integer): Integer;$" text))
         (should (string-match-p "^  result := aValue \\+ globalValue;$" text))
-        (should (string-match-p "^  writeLn(result);$" text))))))
+        (should (string-match-p "^  writeLn (result);$" text))))))
+
+(ert-deftest upascal-mode-format-spacing ()
+  (skip-unless (treesit-language-available-p 'pascal))
+  (with-temp-buffer
+    (insert "program t;\n"
+            "type\n"
+            "  TList<T> = class end;\n"
+            "procedure Foo(A,B:Integer);\n"
+            "var\n"
+            "  X:Integer;\n"
+            "  V:TList<Integer>;\n"
+            "begin\n"
+            "  X:=A+B*2-1;\n"
+            "  X:=-1;\n"
+            "  Foo(X,1);\n"
+            "  Foo();\n"
+            "  Foo ();\n"
+            "  if X<>0 then\n"
+            "    WriteLn('a+b')\n"
+            "  else if not X=1 then\n"
+            "    X:=X div 2;\n"
+            "end.\n")
+    (let ((indent-tabs-mode nil))
+      (upascal-mode)
+      (upascal-format-spacing-buffer)
+      (let ((text (buffer-string)))
+        (should (string-match-p "^  TList<T> = class end;$" text))
+        (should (string-match-p "^  V:TList<Integer>;$" text))
+        (should (string-match-p "^procedure Foo (A,B:Integer);$" text))
+        (should (string-match-p "^  X := A \\+ B \\* 2 - 1;$" text))
+        (should (string-match-p "^  X := -1;$" text))
+        (should (string-match-p "^  Foo (X,1);$" text))
+        (should (string-match-p "^  Foo();$" text))
+        (should (string-match-p "^  if X <> 0 then$" text))
+        (should (string-match-p "^    WriteLn ('a\\+b')$" text))
+        (should (string-match-p "^  else if not X = 1 then$" text))
+        (should (string-match-p "^    X := X div 2;$" text))))))
 
 (ert-deftest upascal-mode-identifier-policy-functions ()
-  (should (equal (upascal--apply-identifier-policy "myWord" 'leave) "myWord"))
+  (should (equal (upascal--apply-identifier-policy "myWord" nil) "myWord"))
   (should (equal (upascal--apply-identifier-policy "myWord" 'lower) "myword"))
   (should (equal (upascal--apply-identifier-policy "myWord" 'upper) "MYWORD"))
   (should (equal (upascal--apply-identifier-policy "myWord" 'capitalize)
@@ -250,6 +333,10 @@
                  "max_count"))
   (should (equal (upascal--apply-identifier-policy "URL" 'camel-case)
                  "url"))
+  (let ((upascal-format-identifier-policies
+         '((enum-value . pascal-case))))
+    (should (eq (upascal--identifier-policy-for 'enum-value) 'pascal-case))
+    (should (upascal--identifier-policies-active-p)))
   (should (equal (upascal--apply-identifier-policy "MYWORDS" 'pascal-case)
                  "MYWORDS")))
 

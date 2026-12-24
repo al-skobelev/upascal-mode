@@ -365,6 +365,7 @@ START and END delimit the region to propertize."
     ["Format Buffer" upascal-format-buffer t]
     ["Format Region" upascal-format-region :active mark-active]
     ["Format Identifiers" upascal-format-identifiers-buffer t]
+    ["Format Spacing" upascal-format-spacing-buffer t]
     ["Indent Buffer" upascal-indent-buffer t]
     "--"
     ["Start Eglot" upascal-eglot-ensure

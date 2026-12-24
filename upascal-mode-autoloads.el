@@ -66,6 +66,12 @@ With prefix argument ARG, prompt for program arguments.
 (fn BEG END)" t)
 (autoload 'upascal-format-identifiers-buffer "upascal-format"
 "Apply identifier capitalization policies to the whole buffer." t)
+(autoload 'upascal-format-spacing-region "upascal-format"
+"Normalize operator and routine argument spacing between BEG and END.
+
+(fn BEG END)" t)
+(autoload 'upascal-format-spacing-buffer "upascal-format"
+"Normalize operator and routine argument spacing in the whole buffer." t)
 (autoload 'upascal-format-region "upascal-format"
 "Format Pascal code from BEG to END.
 The formatter is selected by `upascal-format-backend'.

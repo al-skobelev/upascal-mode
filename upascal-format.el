@@ -46,12 +46,13 @@ options.  `ptop' runs the Free Pascal pretty-printer on the buffer."
   :group 'upascal
   :type '(choice (const builtin) (const ptop)))
 
-(defcustom upascal-format-keyword-case 'leave
+(defcustom upascal-format-keyword-case nil
   "Case policy for Pascal keywords when formatting.
-`leave' keeps the source spelling, `lower' and `upper' convert the
-whole word, `capitalize' makes the first letter uppercase."
+nil keeps the source spelling, `lower' and `upper' convert the whole
+word, `capitalize' makes the first letter uppercase."
   :group 'upascal
-  :type '(choice (const leave) (const lower) (const upper) (const capitalize)))
+  :type '(choice (const :tag "Leave unchanged" nil)
+                 (const lower) (const upper) (const capitalize)))
 
 (defcustom upascal-format-trim-trailing-whitespace t
   "When non-nil, remove trailing whitespace while formatting."
@@ -67,6 +68,29 @@ two columns after the longest code fragment in the group."
   :type '(choice (const :tag "Off" nil)
                  (const :tag "Auto" t)
                  (integer :tag "Minimum column")))
+
+(defcustom upascal-format-space-around-operators 'keep
+  "Spacing policy around binary operators.
+`keep' puts one space around binary operators; `remove' removes
+whitespace around symbolic operators on the same line (word operators
+keep one separating space); nil leaves operator spacing unchanged.
+Unary operators such as `-X' and pointers or dereferences are left
+unchanged; the unary `not' keyword gets a space after it."
+  :group 'upascal
+  :type '(choice (const :tag "Keep spaces" keep)
+                 (const :tag "Remove spaces" remove)
+                 (const :tag "Leave unchanged" nil)))
+
+(defcustom upascal-format-space-before-routine-args 'keep
+  "Spacing policy between a routine name and its argument list.
+`keep' puts one space before a non-empty argument list (`Foo (A, B)',
+`procedure Bar (X: Integer)'); `remove' removes whitespace before the
+opening parenthesis (`Foo(A, B)'); nil leaves the spacing unchanged.
+Empty lists always stay without a space: `Foo ()' becomes `Foo()'."
+  :group 'upascal
+  :type '(choice (const :tag "Keep spaces" keep)
+                 (const :tag "Remove spaces" remove)
+                 (const :tag "Leave unchanged" nil)))
 
 (defcustom upascal-ptop-program nil
   "Path to the Free Pascal ptop formatter.
@@ -114,22 +138,22 @@ detected FPC binary, and `exec-path'."
   :type '(repeat string))
 
 (defcustom upascal-format-identifier-policies
-  '((unit . leave)
-    (type . leave)
-    (constant . leave)
-    (enum-value . leave)
-    (variable . leave)
-    (parameter . leave)
-    (property . leave)
-    (routine . leave)
-    (other . leave))
+  '((unit . nil)
+    (type . nil)
+    (constant . nil)
+    (enum-value . camel-case)
+    (variable . nil)
+    (parameter . nil)
+    (property . nil)
+    (routine . nil)
+    (other . nil))
   "Alist mapping identifier categories to capitalization policies.
 
 Categories:
 - `unit': unit, program and library names;
 - `type': type names, type references and generic type parameters;
 - `constant': constant declarations;
-- `enum-value': enumeration values;
+- `enum-value': enumeration values (default `camel-case');
 - `variable': variables, fields and implicit variables such as Result;
 - `parameter': routine and property parameters;
 - `property': property names;
@@ -137,7 +161,7 @@ Categories:
 - `other': identifiers that could not be classified.
 
 Policies:
-- `leave': keep the word unchanged;
+- nil: keep the word unchanged;
 - `lower': lowercase the whole word;
 - `upper': uppercase the whole word;
 - `capitalize': uppercase the first letter and lowercase the rest;
@@ -155,7 +179,7 @@ For example:
           (parameter . camel-case)
           (property . camel-case)
           (constant . upper)
-          (enum-value . pascal-case)))"
+          (enum-value . camel-case)))"
   :group 'upascal
   :type '(alist :key-type
                 (choice (const unit) (const type) (const constant)
@@ -163,9 +187,9 @@ For example:
                         (const parameter) (const property)
                         (const routine) (const other))
                 :value-type
-                (choice (const leave) (const lower) (const upper)
-                        (const capitalize) (const camel-case)
-                        (const pascal-case))))
+                (choice (const :tag "Leave unchanged" nil)
+                        (const lower) (const upper) (const capitalize)
+                        (const camel-case) (const pascal-case))))
 
 (defconst upascal--identifier-implicit-variables
   '("result" "self")
@@ -691,7 +715,7 @@ LINE-BEG is the beginning of that line."
 
 (defun upascal--apply-keyword-case (beg end)
   "Apply `upascal-format-keyword-case' to keywords between BEG and END."
-  (unless (eq upascal-format-keyword-case 'leave)
+  (when upascal-format-keyword-case
     (let* ((root (upascal--parser-root))
            (query (upascal--get-keyword-query))
            (nodes (mapcar #'cdr
@@ -823,7 +847,7 @@ LINE-BEG is the beginning of that line."
 (defun upascal--apply-identifier-policy (word policy)
   "Apply capitalization POLICY to identifier WORD."
   (pcase policy
-    ('leave word)
+    ((pred null) word)
     ('lower (downcase word))
     ('upper (upcase word))
     ('capitalize
@@ -857,13 +881,12 @@ LINE-BEG is the beginning of that line."
 (defun upascal--identifier-policy-for (category)
   "Return the configured policy for identifier CATEGORY."
   (or (cdr (assq category upascal-format-identifier-policies))
-      (cdr (assq 'other upascal-format-identifier-policies))
-      'leave))
+      (cdr (assq 'other upascal-format-identifier-policies))))
 
 (defun upascal--identifier-policies-active-p ()
-  "Return non-nil when at least one identifier policy is not `leave'."
+  "Return non-nil when at least one identifier policy is non-nil."
   (cl-some (lambda (entry)
-             (not (eq (cdr entry) 'leave)))
+             (upascal--identifier-policy-for (car entry)))
            upascal-format-identifier-policies))
 
 (defun upascal--field-children (node field)
@@ -1006,7 +1029,7 @@ Return a list of DECL-MAP, SYMBOLS, STRONG, WEAK, TYPES and FUNCTIONS."
           (when (and (>= start beg) (<= finish end))
             (let* ((category (upascal--identifier-category node maps))
                    (policy (upascal--identifier-policy-for category)))
-              (unless (eq policy 'leave)
+              (when policy
                 (let* ((word (buffer-substring-no-properties start finish))
                        (new (upascal--apply-identifier-policy word policy)))
                   (when (and (/= start finish) (not (string= word new)))
@@ -1028,6 +1051,221 @@ Return a list of DECL-MAP, SYMBOLS, STRONG, WEAK, TYPES and FUNCTIONS."
   (interactive)
   (upascal--apply-identifier-case (point-min) (point-max)))
 
+;;; Spacing normalization
+
+(defconst upascal--spacing-operator-nodes
+  '(kAssign kAssignAdd kAssignSub kAssignMul kAssignDiv
+    kEq kNeq kLt kLte kGt kGte
+    kAdd kSub kMul kFdiv
+    kAnd kOr kXor kDiv kMod kShl kShr kIn kIs kAs kNot)
+  "Operator node types handled by spacing normalization.")
+
+(defconst upascal--spacing-routine-query
+  '(((exprCall) @call)
+    ((declProc) @decl))
+  "Query capturing calls and routine declarations for paren spacing.")
+
+(defvar upascal--spacing-operator-query nil
+  "Cached query matching operator nodes.")
+
+(defun upascal--get-spacing-operator-query ()
+  "Return the compiled operator spacing query."
+  (unless upascal--spacing-operator-query
+    (setq upascal--spacing-operator-query
+          (treesit-query-compile
+           'pascal
+           `(([,@(mapcar #'list upascal--spacing-operator-nodes)]
+              @operator)))))
+  upascal--spacing-operator-query)
+
+(defun upascal--spacing-edit-before (pos)
+  "Return an edit ensuring one space before POS, or nil."
+  (save-excursion
+    (goto-char pos)
+    (let* ((line-beg (line-beginning-position))
+           (end pos))
+      (skip-chars-backward " \t")
+      (let ((beg (point)))
+        (when (> beg line-beg)
+          (let ((prev (char-before beg)))
+            (unless (memq prev '(?\( ?\[))
+              (unless (and (= (- end beg) 1)
+                           (eq (char-after beg) ?\s))
+                (list beg end " ")))))))))
+
+(defun upascal--spacing-edit-after (pos)
+  "Return an edit ensuring one space after POS, or nil."
+  (save-excursion
+    (goto-char pos)
+    (let* ((line-end (line-end-position))
+           (beg pos))
+      (skip-chars-forward " \t" line-end)
+      (let ((end (point)))
+        (if (= end line-end)
+            (when (> end beg) (list beg end ""))
+          (unless (and (= (- end beg) 1)
+                       (eq (char-after beg) ?\s))
+            (list beg end " ")))))))
+
+(defun upascal--spacing-edit-remove-before (pos)
+  "Return an edit removing spaces immediately before POS on the same line."
+  (save-excursion
+    (goto-char pos)
+    (let* ((line-beg (line-beginning-position))
+           (end pos))
+      (skip-chars-backward " \t")
+      (let ((beg (point)))
+        (when (and (> beg line-beg) (< beg end))
+          (list beg end ""))))))
+
+(defun upascal--spacing-edit-remove-after (pos)
+  "Return an edit removing spaces immediately after POS on the same line."
+  (save-excursion
+    (goto-char pos)
+    (let ((line-end (line-end-position))
+          (beg pos))
+      (skip-chars-forward " \t" line-end)
+      (let ((end (point)))
+        (when (< beg end)
+          (list beg end ""))))))
+
+(defun upascal--spacing-symbolic-operator-p (node)
+  "Return non-nil when operator NODE is a symbolic operator."
+  (memq (intern (treesit-node-type node))
+        '(kAssign kAssignAdd kAssignSub kAssignMul kAssignDiv
+          kEq kNeq kLt kLte kGt kGte kAdd kSub kMul kFdiv)))
+
+(defun upascal--spacing-gap-edit (left-end right-start desired)
+  "Return an edit replacing the gap between LEFT-END and RIGHT-START.
+DESIRED is the replacement string.  Return nil when the gap contains
+anything except spaces and tabs."
+  (when (and left-end right-start (<= left-end right-start))
+    (let ((gap (buffer-substring-no-properties left-end right-start)))
+      (when (string-match-p "\\`[ \t]*\\'" gap)
+        (unless (equal gap desired)
+          (list left-end right-start desired))))))
+
+(defun upascal--spacing-operator-kind (node)
+  "Return the spacing kind for operator NODE.
+The result is `binary', `unary-not' or nil when NODE should be left
+alone."
+  (let* ((type (treesit-node-type node))
+         (parent (treesit-node-parent node))
+         (parent-type (and parent (treesit-node-type parent))))
+    (cond
+     ((equal type "kNot") 'unary-not)
+     ((member type '("kAdd" "kSub"))
+      (unless (equal parent-type "exprUnary") 'binary))
+     ((member type '("kLt" "kGt"))
+      (when (equal parent-type "exprBinary") 'binary))
+     (t 'binary))))
+
+(defun upascal--spacing-call-paren-node (node)
+  "Return the opening parenthesis child of call NODE, or nil."
+  (cl-loop for child in (treesit-node-children node)
+           when (equal (treesit-node-type child) "(")
+           return child))
+
+(defun upascal--spacing-routine-desired (nonempty)
+  "Return the desired gap before a routine argument list.
+NONEMPTY is non-nil when the argument list has entries."
+  (pcase upascal-format-space-before-routine-args
+    ('keep (if nonempty " " ""))
+    ('remove "")
+    (_ nil)))
+
+(defun upascal--spacing-routine-edit (node kind beg end)
+  "Return a spacing edit for routine NODE of KIND within BEG and END."
+  (pcase kind
+    ('call
+     (let* ((entity (treesit-node-child-by-field-name node "entity"))
+            (args (treesit-node-child-by-field-name node "args"))
+            (open (upascal--spacing-call-paren-node node))
+            (desired (upascal--spacing-routine-desired
+                      (and args (> (treesit-node-child-count args t) 0)))))
+       (when (and entity open desired)
+         (let ((left (treesit-node-end entity))
+               (right (treesit-node-start open)))
+           (when (and (>= left beg) (<= right end))
+             (upascal--spacing-gap-edit left right desired))))))
+    ('decl
+     (let* ((name (treesit-node-child-by-field-name node "name"))
+            (args (treesit-node-child-by-field-name node "args"))
+            (desired (upascal--spacing-routine-desired
+                      (and args (> (treesit-node-child-count args t) 0)))))
+       (when (and name args desired)
+         (let ((left (treesit-node-end name))
+               (right (treesit-node-start args)))
+           (when (and (>= left beg) (<= right end))
+             (upascal--spacing-gap-edit left right desired))))))))
+
+(defun upascal--apply-spacing-edits (edits)
+  "Apply spacing EDITS in reverse position order."
+  (dolist (edit (sort edits (lambda (a b) (> (car a) (car b)))))
+    (goto-char (car edit))
+    (delete-region (car edit) (nth 1 edit))
+    (insert (nth 2 edit))))
+
+(defun upascal--apply-spacing (beg end)
+  "Normalize spacing between BEG and END."
+  (when (or upascal-format-space-around-operators
+            upascal-format-space-before-routine-args)
+    (let ((edits nil)
+          (root (upascal--parser-root))
+          (policy upascal-format-space-around-operators))
+      (when policy
+        (dolist (capture (treesit-query-capture
+                          root (upascal--get-spacing-operator-query)
+                          beg end))
+          (let* ((node (cdr capture))
+                 (start (treesit-node-start node))
+                 (finish (treesit-node-end node)))
+            (when (and (>= start beg) (<= finish end))
+              (pcase (upascal--spacing-operator-kind node)
+                ('binary
+                 (if (and (eq policy 'remove)
+                          (upascal--spacing-symbolic-operator-p node))
+                     (progn
+                       (when-let* ((edit
+                                    (upascal--spacing-edit-remove-before start)))
+                         (push edit edits))
+                       (when-let* ((edit
+                                    (upascal--spacing-edit-remove-after finish)))
+                         (push edit edits)))
+                   (when-let* ((edit (upascal--spacing-edit-before start)))
+                     (push edit edits))
+                   (when-let* ((edit (upascal--spacing-edit-after finish)))
+                     (push edit edits))))
+                ('unary-not
+                 ;; A word operator always needs a separating space.
+                 (when-let* ((edit (upascal--spacing-edit-before start)))
+                   (push edit edits))
+                 (when-let* ((edit (upascal--spacing-edit-after finish)))
+                   (push edit edits))))))))
+      (when upascal-format-space-before-routine-args
+        (dolist (capture (treesit-query-capture
+                          root upascal--spacing-routine-query beg end))
+          (let* ((kind (car capture))
+                 (node (cdr capture))
+                 (spacing-kind (if (eq kind 'call) 'call 'decl)))
+            (when-let* ((edit (upascal--spacing-routine-edit
+                               node spacing-kind beg end)))
+              (push edit edits)))))
+      (when edits
+        (upascal--apply-spacing-edits edits)))))
+
+;;;###autoload
+(defun upascal-format-spacing-region (beg end)
+  "Normalize operator and routine argument spacing between BEG and END."
+  (interactive "r")
+  (upascal--apply-spacing beg end))
+
+;;;###autoload
+(defun upascal-format-spacing-buffer ()
+  "Normalize operator and routine argument spacing in the whole buffer."
+  (interactive)
+  (upascal--apply-spacing (point-min) (point-max)))
+
 (defun upascal--format-builtin (beg end)
   "Format BEG to END with the built-in formatter."
   (upascal-indent-region beg end)
@@ -1037,6 +1275,7 @@ Return a list of DECL-MAP, SYMBOLS, STRONG, WEAK, TYPES and FUNCTIONS."
   (when (upascal--identifier-policies-active-p)
     (upascal--apply-identifier-case (marker-position beg)
                                     (marker-position end)))
+  (upascal--apply-spacing (marker-position beg) (marker-position end))
   (when upascal-format-align-comments
     (upascal--align-comments (marker-position beg) (marker-position end))))
 
