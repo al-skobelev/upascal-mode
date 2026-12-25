@@ -16,7 +16,8 @@ Features:
 - syntax checking with Flymake, an optional Flycheck checker and the
   `upascal-check-syntax` command;
 - Eglot integration with the `pasls` language server;
-- a `Pascal` menu bar menu with build, run, check, debug, format and Eglot commands.
+- a `Pascal` menu bar menu with build, run, check, debug, format and Eglot commands;
+- a transient command menu on `C-c .` (`upascal-transient`).
 
 Requirements: Emacs 29.1 or newer with tree-sitter support. Building
 requires Free Pascal (`fpc` or an `fpc.sh` wrapper) and optionally
@@ -114,6 +115,7 @@ M-x upascal-reload
 | `C-c C-d` | `upascal-debug` | Build with debug information and start a debugger |
 | `C-c C-f` | `upascal-format-buffer` | Format the buffer |
 | `C-c C-e` | `upascal-eglot-ensure` | Start Eglot |
+| `C-c .` | `upascal-transient` | Open the transient command menu |
 
 Also available: `upascal-compile-file`, `upascal-compile-project`,
 `upascal-indent-line`, `upascal-indent-region`, `upascal-indent-buffer`,
@@ -162,7 +164,10 @@ matching `fpc.cfg`. Paths can be set explicitly if the defaults do not fit:
 In `auto` mode, `lazbuild` is used when a `.lpi` or `.lpk` file is found
 in the current directory or above it. For `.dpr` files, Delphi is selected
 when `dcc32` is available; otherwise FPC is used with `-Mdelphi`. In all
-other cases the current file is built with FPC.
+other cases the current file is built with FPC.  `upascal-run` and
+`upascal-debug` use the same build system as `upascal-compile`: for
+Lazarus projects they invoke `lazbuild` and take the executable name from
+the project's `<Target><Filename>` setting.
 
 FPC, Lazarus and Delphi compiler messages are parsed in Compilation mode.
 The supported format is `file(line,column) Error: message`.
@@ -326,17 +331,37 @@ temporary file and replaces the text with its output.
 (setq upascal-debug-stop-on-entry nil)
 ```
 
-`upascal-debug` saves the current buffer, compiles the main source file
-with `upascal-compile-options` and `upascal-debug-compile-options`, and
-then:
+To debug a program:
 
-- starts Dape with an `lldb-dap` or `gdb` configuration when Dape and an
-  adapter (`lldb-dap` or GDB 14+ with DAP support) are available;
-- otherwise starts GDB MI through `gdb` or `gud-gdb`;
-- otherwise tries `realgud-lldb`.
+1. Open its main source file (a `.pas` file with `program`, or the
+   `.lpr`/`.dpr` file of a project).  If a unit is open, `upascal-debug`
+   prompts for the main source file.
+2. Optionally set breakpoints with `C-x C-a b`
+   (`dape-breakpoint-toggle`) or `M-x dape-breakpoint-toggle`.  This can
+   be done before starting the debugger.
+3. Run `C-c C-d` (`upascal-debug`) or `M-x upascal-debug`.  With a prefix
+   argument (`C-u C-c C-d`), it prompts for program arguments.
+4. `upascal-debug` saves the current buffer, compiles the main source file
+   and starts the debugger.  For Lazarus projects it builds through
+   `lazbuild`; for plain programs it runs FPC with
+   `upascal-compile-options` and `upascal-debug-compile-options`.
+5. Dape then opens its REPL and info windows.  The default Dape commands
+   use the `C-x C-a` prefix: `c` continue, `n` next, `s` step in, `o` step
+   out, `b` toggle breakpoint, `i` show info windows, `x` evaluate,
+   `w` watch, `r` restart, `K` kill, `q` quit.
 
-Breakpoints and stepping in Dape use the usual Dape commands
-(`dape-breakpoint`, `dape-continue`, `dape-next`, and so on).
+The debugger backend is chosen as follows:
+
+- Dape with an `lldb-dap` or `gdb` configuration when Dape and an adapter
+  (`lldb-dap` or GDB 14+ with DAP support) are available;
+- otherwise GDB MI through `gdb` or `gud-gdb`;
+- otherwise `realgud-lldb`.
+
+Check the selected backend with
+`M-: (upascal--debug-backend)`.  For Lazarus projects,
+`upascal-debug-compile-options` is not passed to `lazbuild`: make sure the
+project's build mode includes debug information, or set
+`(setq upascal-lazbuild-options '("--bm=Debug"))`.
 
 ## Eglot and the language server
 
@@ -380,7 +405,7 @@ available).
 The mode targets `Isopod/tree-sitter-pascal` version 0.10.3 or newer
 (commit `576a5c2` from 14 December 2026). That version parses `sealed`,
 `safecall`, a bare `raise;`, property re-publication without a type, and
-`$` in identifiers; all 23 mode tests pass against it.
+`$` in identifiers; all 26 mode tests pass against it.
 
 If Emacs reports a mismatch between the grammar and the highlighting
 rules, update the grammar with `M-x upascal-install-grammar`, or remove the

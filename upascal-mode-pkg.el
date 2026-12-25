@@ -4,7 +4,7 @@
 
 (define-package "upascal-mode" "0.1.0"
   "Major mode for Free Pascal and Delphi"
-  '((emacs "29.1"))
+  '((emacs "29.1") (transient "0.3.0"))
   :keywords '("languages" "pascal" "tree-sitter" "fpc" "delphi"))
 
 ;;; upascal-mode-pkg.el ends here

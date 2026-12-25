@@ -5,7 +5,7 @@
 ;; Author: upascal-mode contributors
 ;; Version: 0.1.0
 ;; Keywords: languages pascal tree-sitter fpc delphi
-;; Package-Requires: ((emacs "29.1"))
+;; Package-Requires: ((emacs "29.1") (transient "0.3.0"))
 
 ;; This file is not part of GNU Emacs.
 
@@ -26,6 +26,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'easymenu)
+(require 'transient)
 (require 'treesit)
 (require 'upascal-util)
 (require 'upascal-keywords)
@@ -348,6 +349,7 @@ START and END delimit the region to propertize."
     (define-key map (kbd "C-c C-d") #'upascal-debug)
     (define-key map (kbd "C-c C-f") #'upascal-format-buffer)
     (define-key map (kbd "C-c C-e") #'upascal-eglot-ensure)
+    (define-key map (kbd "C-c .") #'upascal-transient)
     map)
   "Keymap for `upascal-mode'.")
 
@@ -374,8 +376,67 @@ START and END delimit the region to propertize."
     ["Install Grammar" upascal-install-grammar
      :active (not (and (fboundp 'treesit-language-available-p)
                        (treesit-language-available-p 'pascal)))]
+    ["Transient Menu" upascal-transient t]
     "--"
     ["Customize" (customize-group 'upascal) t]))
+
+(defun upascal-transient--cycle (symbol values)
+  "Cycle SYMBOL through VALUES and return the new value."
+  (let* ((current (symbol-value symbol))
+         (tail (memq current values))
+         (next (or (cadr tail) (car values))))
+    (set symbol next)
+    next))
+
+(transient-define-suffix upascal-transient-keyword-case ()
+  "Cycle `upascal-format-keyword-case'."
+  :transient t
+  (interactive)
+  (message "Keyword case: %S"
+           (upascal-transient--cycle 'upascal-format-keyword-case
+                                     '(nil lower upper capitalize))))
+
+(transient-define-suffix upascal-transient-operator-spacing ()
+  "Cycle `upascal-format-space-around-operators'."
+  :transient t
+  (interactive)
+  (message "Operator spacing: %S"
+           (upascal-transient--cycle 'upascal-format-space-around-operators
+                                     '(keep remove nil))))
+
+(transient-define-suffix upascal-transient-argument-spacing ()
+  "Cycle `upascal-format-space-before-routine-args'."
+  :transient t
+  (interactive)
+  (message "Argument spacing: %S"
+           (upascal-transient--cycle 'upascal-format-space-before-routine-args
+                                     '(keep remove nil))))
+
+(transient-define-suffix upascal-transient-customize ()
+  "Customize UPascal settings."
+  (interactive)
+  (customize-group 'upascal))
+
+(transient-define-prefix upascal-transient ()
+  "UPascal command menu."
+  ["UPascal"
+   [("c" "Compile" upascal-compile)
+    ("f" "Compile file" upascal-compile-file)
+    ("p" "Compile project" upascal-compile-project)
+    ("r" "Run" upascal-run)
+    ("v" "Check syntax" upascal-check-syntax)
+    ("d" "Debug" upascal-debug)]
+   [("b" "Format buffer" upascal-format-buffer)
+    ("i" "Format identifiers" upascal-format-identifiers-buffer)
+    ("s" "Format spacing" upascal-format-spacing-buffer)
+    ("n" "Indent buffer" upascal-indent-buffer)
+    ("k" "Cycle keyword case" upascal-transient-keyword-case)
+    ("o" "Cycle operator spacing" upascal-transient-operator-spacing)
+    ("a" "Cycle argument spacing" upascal-transient-argument-spacing)]
+   [("e" "Start Eglot" upascal-eglot-ensure)
+    ("g" "Install grammar" upascal-install-grammar)
+    ("R" "Reload package" upascal-reload)
+    ("u" "Customize" upascal-transient-customize)]])
 
 ;;;###autoload
 (add-to-list 'auto-mode-alist

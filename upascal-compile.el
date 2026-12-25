@@ -197,8 +197,7 @@ A relative value is resolved against the source directory."
   "Return a shell command string building PROJECT with lazbuild."
   (let ((exe (upascal--lazbuild-executable)))
     (mapconcat #'shell-quote-argument
-               (append (list exe) upascal-lazbuild-options
-                       upascal-compile-options (list project))
+               (cons exe (upascal--lazbuild-args project))
                " ")))
 
 (defun upascal--delphi-command-string (file)
@@ -333,6 +332,42 @@ When PROMPT is non-nil, ask the user if it cannot be found."
       (read-file-name "Program source: " default-directory nil t))
      (t (user-error "Cannot find the program source; use `upascal-run' from a program file")))))
 
+(defun upascal--lazarus-project-for-file (file)
+  "Return the Lazarus project file for FILE, or nil."
+  (let ((project (or (and (string-match-p "\\.\\(?:lpi\\|lpk\\)\\'" file)
+                          file)
+                     (upascal--find-project-file
+                      (file-name-directory file)))))
+    (and project
+         (string-match-p "\\.\\(?:lpi\\|lpk\\)\\'" project)
+         project)))
+
+(defun upascal--lpi-executable-name (project)
+  "Return the executable file name declared in Lazarus PROJECT."
+  (when-let* ((contents (upascal--read-file project)))
+    (when (string-match
+           "<Target>[ \t\r\n]*<Filename[ \t\r\n]+Value=\"\\([^\"]+\\)\""
+           contents)
+      (match-string 1 contents))))
+
+(defun upascal--lazbuild-executable-path (project)
+  "Return the executable path produced for Lazarus PROJECT."
+  (let* ((directory (file-name-directory project))
+         (name (or (upascal--lpi-executable-name project)
+                   (file-name-sans-extension
+                    (file-name-nondirectory project))))
+         (primary (expand-file-name
+                   (if (and (eq system-type 'windows-nt)
+                            (not (string-match-p "\\.exe\\'" name)))
+                       (concat name ".exe")
+                     name)
+                   directory))
+         (fallback (expand-file-name
+                    (file-name-sans-extension
+                     (file-name-nondirectory project))
+                    directory)))
+    (if (file-executable-p primary) primary fallback)))
+
 (defun upascal--executable-path-for-source (file)
   "Return the executable path produced for source FILE."
   (let* ((dir (or (upascal--build-directory-for file)
@@ -341,6 +376,68 @@ When PROMPT is non-nil, ask the user if it cannot be found."
     (expand-file-name
      (if (eq system-type 'windows-nt) (concat name ".exe") name)
      dir)))
+
+(defun upascal--lazbuild-args (project &optional extra-options)
+  "Return arguments for building PROJECT with lazbuild.
+EXTRA-OPTIONS override `upascal-compile-options' when non-nil."
+  (append upascal-lazbuild-options
+          (or extra-options upascal-compile-options)
+          (list project)))
+
+(defun upascal--lazbuild-build-sync (project &optional extra-options)
+  "Build PROJECT synchronously with lazbuild.
+EXTRA-OPTIONS override `upascal-compile-options' when non-nil.
+Return a cons cell (STATUS . OUTPUT)."
+  (let ((exe (upascal--lazbuild-executable))
+        (args (upascal--lazbuild-args project extra-options))
+        (default-directory (file-name-as-directory
+                            (file-name-directory project))))
+    (with-temp-buffer
+      (let ((status (apply #'call-process exe nil (list (current-buffer) t)
+                           nil args)))
+        (cons status (buffer-string))))))
+
+(defun upascal--compile-source-sync (file &optional options)
+  "Compile FILE synchronously according to its build system.
+OPTIONS are FPC options; they are ignored for lazbuild.
+Return a cons cell (STATUS . OUTPUT)."
+  (let* ((system (upascal--build-system-for-file file))
+         (project (and (eq system 'lazbuild)
+                       (upascal--lazarus-project-for-file file))))
+    (pcase system
+      ('lazbuild
+       (if project
+           (upascal--lazbuild-build-sync project)
+         (user-error "No Lazarus project file found for %s" file)))
+      ('delphi
+       (let ((exe (upascal--delphi-executable))
+             (default-directory (file-name-as-directory
+                                 (file-name-directory file))))
+         (with-temp-buffer
+           (let ((status (apply #'call-process
+                                exe nil (list (current-buffer) t)
+                                nil (append upascal-compile-options
+                                            (list file)))))
+             (cons status (buffer-string))))))
+      (_ (upascal--compile-file-sync file options)))))
+
+(defun upascal--executable-path-for-file (file)
+  "Return the executable path produced for FILE."
+  (let* ((system (upascal--build-system-for-file file))
+         (project (and (eq system 'lazbuild)
+                       (upascal--lazarus-project-for-file file))))
+    (pcase system
+      ('lazbuild
+       (if project
+           (upascal--lazbuild-executable-path project)
+         (upascal--executable-path-for-source file)))
+      ('delphi
+       (let ((name (file-name-sans-extension
+                    (file-name-nondirectory file))))
+         (expand-file-name
+          (if (eq system-type 'windows-nt) (concat name ".exe") name)
+          (file-name-directory file))))
+      (_ (upascal--executable-path-for-source file)))))
 
 (defun upascal--compile-file-sync (file &optional options outdir)
   "Compile FILE synchronously with FPC.
@@ -372,12 +469,12 @@ Return a cons cell (STATUS . OUTPUT)."
 (defun upascal--compile-main-for-run ()
   "Compile the main program source synchronously and return its executable."
   (let* ((source (upascal--main-source-file t))
-         (result (upascal--compile-file-sync source))
+         (result (upascal--compile-source-sync source))
          (output (cdr result)))
     (unless (eq (car result) 0)
       (upascal--show-compile-output output)
       (user-error "Compilation failed"))
-    (let ((exe (upascal--executable-path-for-source source)))
+    (let ((exe (upascal--executable-path-for-file source)))
       (unless (file-executable-p exe)
         (user-error "Compiled executable not found: %s" exe))
       exe)))
@@ -391,7 +488,7 @@ The program runs in a Comint buffer."
   (let* ((source (upascal--main-source-file t))
          (exe (if upascal-run-compiles
                   (upascal--compile-main-for-run)
-                (upascal--executable-path-for-source source)))
+                (upascal--executable-path-for-file source)))
          (args (if arg
                    (split-string-and-unquote
                     (read-string "Program arguments: "))

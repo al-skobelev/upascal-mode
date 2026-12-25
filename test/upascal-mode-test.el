@@ -57,6 +57,18 @@
   (should (featurep 'upascal-mode))
   (should (fboundp 'upascal-format-identifiers-buffer)))
 
+(ert-deftest upascal-mode-transient ()
+  (require 'transient)
+  (should (fboundp 'upascal-transient))
+  (should (get 'upascal-transient 'transient--prefix))
+  (should (eq (lookup-key upascal-mode-map (kbd "C-c ."))
+              'upascal-transient))
+  (let ((upascal-format-keyword-case nil))
+    (should (eq (upascal-transient--cycle 'upascal-format-keyword-case
+                                          '(nil lower upper capitalize))
+                'lower))
+    (should (eq upascal-format-keyword-case 'lower))))
+
 (ert-deftest upascal-mode-menu ()
   (should (keymapp upascal-mode-menu))
   (should (keymapp (lookup-key upascal-mode-map [menu-bar pascal])))
@@ -470,6 +482,68 @@
               (should (eq (car result) 0))
               (should (file-executable-p
                        (upascal--executable-path-for-source file)))))
+        (delete-directory dir t)))))
+
+(ert-deftest upascal-mode-standalone-program-build ()
+  (let ((fpc (upascal--fpc-program-name upascal-fpc-program)))
+    (skip-unless (and (stringp fpc) (file-executable-p fpc)))
+    (let ((dir (make-temp-file "upascal-standalone-test-" t)))
+      (unwind-protect
+          (let ((file (expand-file-name "hello.pas" dir)))
+            (with-temp-file file
+              (insert "program hello;\nbegin\n  WriteLn('ok');\nend.\n"))
+            (should (eq (upascal--build-system-for-file file) 'fpc))
+            (with-temp-buffer
+              (setq buffer-file-name file)
+              (should (equal (upascal--main-source-file) file))
+              (setq buffer-file-name nil))
+            (let ((result (upascal--compile-source-sync file)))
+              (should (eq (car result) 0))
+              (let ((exe (upascal--executable-path-for-file file)))
+                (should (equal exe (upascal--executable-path-for-source file)))
+                (should (file-executable-p exe)))))
+        (delete-directory dir t)))))
+
+(ert-deftest upascal-mode-lazbuild-project-build ()
+  (let ((lazbuild (upascal--lazbuild-program-name upascal-lazbuild-program)))
+    (skip-unless (and (stringp lazbuild) (file-executable-p lazbuild)))
+    (let ((dir (make-temp-file "upascal-lazbuild-test-" t)))
+      (unwind-protect
+          (progn
+            (make-directory (expand-file-name "units" dir) t)
+            (with-temp-file (expand-file-name "app.lpr" dir)
+              (insert "program app;\nuses helper;\nbegin\n  WriteLn(HelperValue);\nend.\n"))
+            (with-temp-file (expand-file-name "units/helper.pas" dir)
+              (insert "unit helper;\ninterface\nconst HelperValue = 42;\nimplementation\nend.\n"))
+            (with-temp-file (expand-file-name "app.lpi" dir)
+              (insert "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                      "<CONFIG>\n"
+                      "  <ProjectOptions>\n"
+                      "    <Version Value=\"12\"/>\n"
+                      "    <General><Title Value=\"app\"/></General>\n"
+                      "    <Units>\n"
+                      "      <Unit><Filename Value=\"app.lpr\"/>"
+                      "<IsPartOfProject Value=\"True\"/></Unit>\n"
+                      "      <Unit><Filename Value=\"units/helper.pas\"/>"
+                      "<IsPartOfProject Value=\"True\"/>"
+                      "<UnitName Value=\"helper\"/></Unit>\n"
+                      "    </Units>\n"
+                      "  </ProjectOptions>\n"
+                      "  <CompilerOptions>\n"
+                      "    <Version Value=\"11\"/>\n"
+                      "    <Target><Filename Value=\"app\"/></Target>\n"
+                      "    <SearchPaths>\n"
+                      "      <OtherUnitFiles Value=\"units\"/>\n"
+                      "      <UnitOutputDirectory Value=\"lib\"/>\n"
+                      "    </SearchPaths>\n"
+                      "  </CompilerOptions>\n"
+                      "</CONFIG>\n"))
+            (let ((source (expand-file-name "app.lpr" dir)))
+              (should (eq (upascal--build-system-for-file source) 'lazbuild))
+              (let ((result (upascal--compile-source-sync source)))
+                (should (eq (car result) 0))
+                (let ((exe (upascal--executable-path-for-file source)))
+                  (should (file-executable-p exe))))))
         (delete-directory dir t)))))
 
 (ert-deftest upascal-mode-ptop-if-available ()
